@@ -90,8 +90,10 @@ export function useModalManager() {
 
   /**
    * Opens the chat with the AI model about the session
+   * @param {string} [message] - Message to send to the model right away
    */
-  const openAiChatModal = () => {
+  const openAiChatModal = (message = '') => {
+    modalStore.aiChatRequest = message
     modalStore.isAiChatModalDialogShown = true
   }
 

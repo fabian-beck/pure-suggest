@@ -6,9 +6,26 @@ import { useAuthorStore } from '@/stores/author.js'
 import { useLlmStore } from '@/stores/llm.js'
 import { useSessionStore } from '@/stores/session.js'
 
-const appState = vi.hoisted(() => ({ updateScores: vi.fn() }))
+const appState = vi.hoisted(() => ({
+  updateScores: vi.fn(),
+  updateSuggestions: vi.fn(),
+  addPublicationsAndUpdate: vi.fn()
+}))
+// Results of keyword searches by query
+const searchResults = vi.hoisted(() => ({}))
 
 vi.mock('@/composables/useAppState.js', () => ({ useAppState: () => appState }))
+vi.mock('@/core/PublicationSearch.js', () => ({
+  default: class {
+    constructor(query) {
+      this.query = query
+    }
+
+    async execute() {
+      return { results: searchResults[this.query] ?? [], type: 'search' }
+    }
+  }
+}))
 
 const publication = (doi) => ({ doi, title: `Paper ${doi}`, year: 2021, score: 1 })
 
@@ -34,7 +51,11 @@ describe('useAiChat', () => {
     vi.spyOn(llmStore, 'refreshModels').mockResolvedValue()
     vi.spyOn(llmStore, 'generate')
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    appState.updateScores.mockReset()
+    Object.values(appState).forEach((mock) => mock.mockReset())
+    appState.addPublicationsAndUpdate.mockImplementation(async (dois) => {
+      sessionStore.selectedPublications.push(...dois.map(publication))
+    })
+    Object.keys(searchResults).forEach((query) => delete searchResults[query])
     sessionStore.selectedPublications = [publication('seed')]
     sessionStore.suggestion = { totalSuggestions: 50, publications: [publication('a')] }
     sessionStore.sessionName = 'My session'
@@ -71,6 +92,8 @@ describe('useAiChat', () => {
       {
         role: 'assistant',
         text: 'One paper is selected.',
+        searches: [],
+        added: [],
         papers: [],
         actions: [],
         isWriting: false
@@ -224,6 +247,127 @@ describe('useAiChat', () => {
       false
     ])
     expect(sessionStore.filter.tags).toEqual([])
+  })
+
+  describe('keyword search', () => {
+    const reply = (fields) => ({
+      text: JSON.stringify({ answer: '', searches: [], papers: [], actions: [], ...fields })
+    })
+    const context = (call) =>
+      JSON.parse(llmStore.generate.mock.calls[call][0].messages[0].content.split('data:\n')[1])
+
+    beforeEach(() => {
+      sessionStore.selectedPublications = []
+      sessionStore.suggestion = null
+      sessionStore.excludedPublicationsDois = ['excluded']
+    })
+
+    it('searches for a topic from scratch and selects the fitting results', async () => {
+      searchResults['citation network visualization'] = [
+        publication('f1'),
+        publication('excluded'),
+        { doi: 'unloaded' },
+        publication('f2')
+      ]
+      searchResults['literature exploration tool'] = [publication('f2'), publication('f3')]
+      llmStore.generate
+        .mockResolvedValueOnce(
+          reply({
+            answer: 'Looking for tools.',
+            searches: ['citation network visualization', 'literature exploration tool']
+          })
+        )
+        .mockResolvedValueOnce(
+          reply({
+            answer: 'I added two papers on citation-based literature tools.',
+            papers: [
+              { id: 3, reason: 'A widely used tool.' },
+              { id: 1, reason: 'Surveys the field.' }
+            ]
+          })
+        )
+
+      await chat.sendChatMessage('Tools for exploring literature through citations')
+
+      // The model gets the results that are new to the session and decides on them
+      expect(context(0)).toMatchObject({ search: { queriesRun: [], queriesLeft: 6 } })
+      expect(context(1).search.queriesLeft).toBe(4)
+      expect(context(1).foundPapers.map(({ id, doi }) => [id, doi])).toEqual([
+        [1, 'f1'],
+        [2, 'f2'],
+        [3, 'f3']
+      ])
+      expect(appState.addPublicationsAndUpdate).toHaveBeenCalledWith(['f3', 'f1'])
+      expect(sessionStore.selectedPublications.map((selected) => selected.isAiRecommended)).toEqual(
+        ['A widely used tool.', 'Surveys the field.']
+      )
+      const message = sessionStore.aiChatMessages.at(-1)
+      expect(message).toMatchObject({
+        text: 'I added two papers on citation-based literature tools.',
+        searches: [
+          { queries: ['citation network visualization', 'literature exploration tool'], count: 3 }
+        ],
+        added: [
+          { doi: 'f3', title: 'Paper f3', explanation: 'A widely used tool.' },
+          { doi: 'f1', title: 'Paper f1', explanation: 'Surveys the field.' }
+        ],
+        papers: [],
+        isWriting: false
+      })
+
+      // Later answers know the added papers as those of this answer
+      llmStore.generate.mockResolvedValueOnce(answer('They are both about tools.'))
+      await chat.sendChatMessage('What do these have in common?')
+      const followUp = llmStore.generate.mock.calls[2][0].messages
+      expect(JSON.parse(followUp.at(-2).content).papers.map(({ id }) => id)).toEqual([1, 2])
+
+      await chat.undoActions(message)
+
+      expect(sessionStore.selectedPublications).toEqual([])
+      expect(appState.updateSuggestions).toHaveBeenCalled()
+      expect(message.isUndone).toBe(true)
+    })
+
+    it('lets the model refine its search, up to a limit', async () => {
+      searchResults.a1 = [publication('f1')]
+      llmStore.generate
+        .mockResolvedValueOnce(reply({ searches: ['a1', 'a2', 'a3'] }))
+        .mockResolvedValueOnce(reply({ searches: ['b1', 'b2', 'b3'] }))
+        .mockResolvedValueOnce(reply({ answer: 'Nothing suitable.', searches: ['c1'] }))
+
+      await chat.sendChatMessage('Find papers on a rare topic.')
+
+      expect(llmStore.generate).toHaveBeenCalledTimes(3)
+      expect(context(2).search).toEqual({
+        queriesRun: ['a1', 'a2', 'a3', 'b1', 'b2', 'b3'],
+        queriesLeft: 0
+      })
+      expect(sessionStore.aiChatMessages.at(-1)).toMatchObject({
+        text: 'Nothing suitable.',
+        searches: [
+          { queries: ['a1', 'a2', 'a3'], count: 1 },
+          { queries: ['b1', 'b2', 'b3'], count: 0 }
+        ],
+        added: []
+      })
+      expect(sessionStore.aiChatMessages.at(-1).undo).toBeUndefined()
+      expect(appState.addPublicationsAndUpdate).not.toHaveBeenCalled()
+    })
+
+    it('ends the search when the user stops the answer', async () => {
+      llmStore.generate.mockImplementationOnce(async () => {
+        chat.stopAnswer()
+        return reply({ searches: ['a1'] })
+      })
+
+      await chat.sendChatMessage('Find papers.')
+
+      expect(llmStore.generate).toHaveBeenCalledTimes(1)
+      expect(sessionStore.aiChatMessages.at(-1)).toMatchObject({
+        isStopped: true,
+        isWriting: false
+      })
+    })
   })
 
   it('leaves earlier marks alone when an answer singles out no papers', async () => {

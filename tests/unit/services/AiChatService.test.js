@@ -79,6 +79,7 @@ describe('AiChatService', () => {
       expect(request.messages[0].content).toContain('marks them as "AI recommended"')
       expect(Object.keys(request.jsonSchema.schema.properties)).toEqual([
         'answer',
+        'searches',
         'papers',
         'actions'
       ])
@@ -168,7 +169,7 @@ describe('AiChatService', () => {
         {
           role: 'assistant',
           content:
-            '{"answer":"Done.","papers":[],"actions":[{"type":"setKeywords","value":"network"}]}'
+            '{"answer":"Done.","searches":[],"papers":[],"actions":[{"type":"setKeywords","value":"network"}]}'
         },
         { role: 'user', content: 'Thanks. And now?' }
       ])
@@ -218,6 +219,7 @@ describe('AiChatService', () => {
 
       expect(JSON.parse(messages[2].content)).toEqual({
         answer: 'Filtered. (The user has undone the changes of this answer.)',
+        searches: [],
         papers: [],
         actions: []
       })
@@ -258,7 +260,7 @@ describe('AiChatService', () => {
     })
 
     it('fits the session data to small context windows, keeping the selected papers', () => {
-      const request = buildChatRequest(sessionData(), [{ role: 'user', text: 'Hi' }], 2200)
+      const request = buildChatRequest(sessionData(), [{ role: 'user', text: 'Hi' }], 2800)
       const { selectedPapers, suggestedPapers, counts } = context(request)
 
       expect(selectedPapers).toHaveLength(1)
@@ -267,6 +269,62 @@ describe('AiChatService', () => {
       expect(suggestedPapers.length).toBeLessThan(30)
       expect(counts.suggestionsListed).toBe(suggestedPapers.length)
       expect(request.papers).toHaveLength(1 + suggestedPapers.length)
+    })
+
+    it('lets the model search and start from an empty session', () => {
+      const request = buildChatRequest(
+        sessionData({ selectedPublications: [], suggestedPublications: [], totalSuggestions: 0 }),
+        [{ role: 'user', text: 'visual analytics of citation networks' }],
+        16000
+      )
+
+      expect(request.messages[0].content).toContain('"searches"')
+      expect(request.jsonSchema.schema.required).toContain('searches')
+      expect(context(request)).toMatchObject({
+        search: { queriesRun: [], queriesLeft: 6 },
+        selectedPapers: [],
+        foundPapers: []
+      })
+    })
+
+    it('lists the papers found by searches between selected and suggested ones', () => {
+      const found = [
+        publication('f1', { score: 0, citationDois: new Set(['a', 'b']) }),
+        publication('f2', { score: 0 })
+      ]
+      const request = buildChatRequest(
+        sessionData(),
+        [{ role: 'user', text: 'Find surveys on citation analysis.' }],
+        64000,
+        [
+          { query: 'citation analysis survey', publications: found },
+          { query: 'bibliometrics review', publications: [] }
+        ]
+      )
+      const { search, foundPapers, suggestedPapers } = context(request)
+
+      expect(search).toEqual({
+        queriesRun: ['citation analysis survey', 'bibliometrics review'],
+        queriesLeft: 4
+      })
+      expect(foundPapers).toMatchObject([
+        { id: 2, title: 'Paper f1', doi: 'f1', citations: 2 },
+        { id: 3, title: 'Paper f2' }
+      ])
+      expect(foundPapers[0].score).toBeUndefined()
+      expect(suggestedPapers[0]).toMatchObject({ id: 4, score: 5 })
+      expect(request.papers.slice(1, 3)).toEqual(found)
+    })
+
+    it('prefers found papers to suggestions if the context window is small', () => {
+      const found = Array.from({ length: 8 }, (_, index) => publication(`f${index + 1}`))
+      const request = buildChatRequest(sessionData(), [{ role: 'user', text: 'Hi' }], 3000, [
+        { query: 'citation tools', publications: found }
+      ])
+      const { foundPapers, suggestedPapers } = context(request)
+
+      expect(foundPapers).toHaveLength(8)
+      expect(suggestedPapers.length).toBeLessThan(30)
     })
   })
 
@@ -291,10 +349,12 @@ describe('AiChatService', () => {
 
       expect(parseChatAnswer(text, listed)).toEqual({
         answer: 'Two surveys are selected.',
+        searches: [],
         papers: [
           { doi: 's2', explanation: 'Surveys the field.' },
           { doi: 'seed', explanation: 'A classic survey' }
         ],
+        found: [],
         actions: [
           { type: 'setFilterTags', value: 'isSurvey' },
           { type: 'setKeywords', value: '' }
@@ -305,10 +365,45 @@ describe('AiChatService', () => {
     it('takes plain text of models that ignore the format as the answer', () => {
       expect(parseChatAnswer('Your selection is about networks.', listed)).toEqual({
         answer: 'Your selection is about networks.',
+        searches: [],
         papers: [],
+        found: [],
         actions: []
       })
       expect(() => parseChatAnswer('  ', listed)).toThrow('empty answer')
+    })
+
+    it('reads the searches the model asks for, which need no answer text yet', () => {
+      const text = JSON.stringify({
+        answer: '',
+        searches: [' citation network visualization ', '', 'literature survey tools', 3, 'a', 'b'],
+        papers: [],
+        actions: []
+      })
+
+      expect(parseChatAnswer(text, listed).searches).toEqual([
+        'citation network visualization',
+        'literature survey tools',
+        '3'
+      ])
+    })
+
+    it('tells found papers, which are to be added, from papers of the session', () => {
+      const found = [publication('f1'), publication('f2')]
+      const text = JSON.stringify({
+        answer: 'Added one paper.',
+        searches: [],
+        papers: [
+          { id: 5, reason: 'A survey of the topic.' },
+          { id: 2, reason: 'Already suggested.' }
+        ],
+        actions: []
+      })
+
+      const parsed = parseChatAnswer(text, [...listed, ...found], found)
+
+      expect(parsed.found).toEqual([{ doi: 'f2', explanation: 'A survey of the topic.' }])
+      expect(parsed.papers).toEqual([{ doi: 's1', explanation: 'Already suggested.' }])
     })
   })
 

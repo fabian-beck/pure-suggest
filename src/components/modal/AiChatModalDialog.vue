@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 
 import { useAiChat } from '@/composables/useAiChat.js'
+import { useAppState } from '@/composables/useAppState.js'
 import { useModalManager } from '@/composables/useModalManager.js'
 import { useLlmStore } from '@/stores/llm.js'
 import { useModalStore } from '@/stores/modal.js'
@@ -10,6 +11,7 @@ import { useSessionStore } from '@/stores/session.js'
 const EXAMPLES = [
   'What are the main themes of my selected publications?',
   'Which suggested publications are literature surveys?',
+  'Find more publications on the main topic of my selection.',
   'Set keywords that fit my selection.',
   'Show only publications since 2020.'
 ]
@@ -19,6 +21,7 @@ const modalStore = useModalStore()
 const llmStore = useLlmStore()
 const { openLlmSettingsModal } = useModalManager()
 const { sendChatMessage, stopAnswer, undoActions } = useAiChat()
+const { isEmpty } = useAppState()
 
 const draft = ref('')
 const conversationEnd = ref(null)
@@ -37,6 +40,23 @@ function splitLinks(text) {
   })
 }
 
+/** What an answer did to publications: those it marked and those it added to the selection. */
+function paperGroups(message) {
+  const count = (papers) => `${papers.length} publication${papers.length === 1 ? '' : 's'}`
+  return [
+    {
+      papers: message.added ?? [],
+      icon: 'mdi-plus-circle-outline',
+      label: `Added ${count(message.added ?? [])} to the selected publications`
+    },
+    {
+      papers: message.papers ?? [],
+      icon: 'mdi-robot-outline',
+      label: `Marked ${count(message.papers ?? [])} as AI recommended`
+    }
+  ].filter((group) => group.papers.length)
+}
+
 function send(text) {
   if (isWriting.value || llmStore.setupIssue || !text.trim()) return
   draft.value = ''
@@ -46,7 +66,12 @@ function send(text) {
 watch(
   () => modalStore.isAiChatModalDialogShown,
   (isShown) => {
-    if (isShown) llmStore.warmUp()
+    if (!isShown) return
+    llmStore.warmUp()
+    // A message the chat was opened with is sent right away, or kept until a model is set up
+    draft.value = modalStore.aiChatRequest || draft.value
+    modalStore.aiChatRequest = ''
+    send(draft.value)
   }
 )
 
@@ -78,12 +103,22 @@ watch(
     </template>
     <div class="content">
       <div v-if="!messages.length">
-        <p>
+        <p v-if="isEmpty">
+          Describe the topic you want to explore. The AI model searches the publication databases by
+          keywords on its own and adds fitting publications as seeds to your selection; you can undo
+          this.
+        </p>
+        <p v-else>
           Ask an AI model about your session. It reads your selected and suggested publications,
           keywords, and filters, and can set keywords and filters for you. Publications it singles
-          out are marked as AI recommended and shown first in the lists.
+          out are marked as AI recommended and shown first in the lists. It can also search the
+          publication databases by keywords on its own and add what it finds to your selection.
         </p>
-        <div class="d-flex flex-wrap ga-2">
+        <p class="is-size-7">
+          Search keywords are sent to OpenAlex and Crossref, as in the regular search, also if the
+          model itself runs on this device.
+        </p>
+        <div v-if="!isEmpty" class="d-flex flex-wrap ga-2">
           <v-chip
             v-for="example in EXAMPLES"
             :key="example"
@@ -109,6 +144,26 @@ watch(
           mdi-robot-outline
         </v-icon>
         <div class="bubble">
+          <div
+            v-for="(search, searchIndex) in message.searches"
+            :key="searchIndex"
+            class="is-size-7"
+            role="status"
+          >
+            <v-progress-circular
+              v-if="search.count === null"
+              indeterminate
+              size="14"
+              width="2"
+              class="mr-1"
+            />
+            <v-icon v-else size="small" class="mr-1">mdi-magnify</v-icon>
+            {{ search.count === null ? 'Searching for' : 'Searched for' }}
+            {{ search.queries.map((query) => `“${query}”`).join(', ')
+            }}<template v-if="search.count !== null"
+              >: {{ search.count }} new publication{{ search.count === 1 ? '' : 's' }}</template
+            ><template v-else>…</template>
+          </div>
           <div class="text">
             <template v-for="(part, partIndex) in splitLinks(message.text)" :key="partIndex">
               <a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{
@@ -117,20 +172,24 @@ watch(
               <template v-else>{{ part.text }}</template>
             </template>
           </div>
-          <div v-if="message.isWriting && !message.text" class="is-size-7" role="status">
+          <div
+            v-if="message.isWriting && !message.text && message.searches?.at(-1)?.count !== null"
+            class="is-size-7"
+            role="status"
+          >
             <v-progress-circular indeterminate size="14" width="2" class="mr-1" />
-            Reading your session…
+            {{ message.searches?.length ? 'Reading the search results…' : 'Reading your session…' }}
           </div>
           <div v-for="action in message.actions" :key="action.label" class="action">
             <v-icon size="small" class="mr-1">mdi-auto-fix</v-icon>{{ action.label }}
           </div>
-          <div v-if="message.papers?.length" class="marked">
+          <div v-for="group in paperGroups(message)" :key="group.icon" class="marked">
             <div class="action">
-              <v-icon size="small" class="mr-1 has-text-ai">mdi-robot-outline</v-icon>Marked
-              {{ message.papers.length }} publication{{ message.papers.length === 1 ? '' : 's' }}
-              as AI recommended
+              <v-icon size="small" class="mr-1 has-text-ai">{{ group.icon }}</v-icon>{{
+                group.label
+              }}
             </div>
-            <div v-for="paper in message.papers" :key="paper.doi" class="is-size-7">
+            <div v-for="paper in group.papers" :key="paper.doi" class="is-size-7">
               <b>{{ paper.title || paper.doi }}</b>
               <span v-if="paper.authorShort">
                 ({{ paper.authorShort }}<template v-if="paper.year">, {{ paper.year }}</template
@@ -166,7 +225,11 @@ watch(
           v-else
           v-model="draft"
           class="dialog-initial-focus mb-2"
-          label="Ask about your session, or for keywords and filters"
+          :label="
+            isEmpty
+              ? 'Describe the topic to find publications on'
+              : 'Ask about your session, to find publications, or for keywords and filters'
+          "
           hint="Enter sends the message, Shift+Enter starts a new line."
           persistent-hint
           rows="1"

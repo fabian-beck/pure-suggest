@@ -36,6 +36,7 @@ describe('AiChatModalDialog', () => {
     vi.spyOn(llmStore, 'warmUp').mockResolvedValue()
     llmStore.settings.mode = 'browser'
     llmStore.modelId = 'onnx-community/gemma-4-E2B-it-ONNX'
+    sessionStore.selectedPublications = [{ doi: '10.1/seed', title: 'Seed' }]
     wrapper = mount(AiChatModalDialog, {
       global: {
         plugins: [pinia],
@@ -70,6 +71,75 @@ describe('AiChatModalDialog', () => {
     expect(chat.sendChatMessage).toHaveBeenCalledWith(
       'What are the main themes of my selected publications?'
     )
+  })
+
+  it('invites to describe a topic as long as the session is empty', async () => {
+    sessionStore.selectedPublications = []
+    await nextTick()
+
+    expect(wrapper.text()).toContain('Describe the topic you want to explore')
+    expect(wrapper.text()).toContain('sent to OpenAlex and Crossref')
+    expect(wrapper.find('.example').exists()).toBe(false)
+  })
+
+  it('sends the message it is opened with, or keeps it until a model is set up', async () => {
+    modalStore.aiChatRequest = 'citation network visualization'
+    modalStore.isAiChatModalDialogShown = true
+    await nextTick()
+
+    expect(chat.sendChatMessage).toHaveBeenCalledWith('citation network visualization')
+    expect(modalStore.aiChatRequest).toBe('')
+
+    modalStore.isAiChatModalDialogShown = false
+    llmStore.settings.mode = null
+    await nextTick()
+    modalStore.aiChatRequest = 'graph drawing'
+    modalStore.isAiChatModalDialogShown = true
+    await nextTick()
+
+    expect(chat.sendChatMessage).toHaveBeenCalledTimes(1)
+    llmStore.settings.mode = 'browser'
+    await nextTick()
+    expect(wrapper.find('.draft').element.value).toBe('graph drawing')
+  })
+
+  it('shows the searches of the model and the publications it added', async () => {
+    sessionStore.aiChatMessages = [
+      { role: 'user', text: 'graph drawing' },
+      {
+        role: 'assistant',
+        text: '',
+        searches: [
+          { queries: ['graph drawing survey', 'network layout'], count: 12 },
+          { queries: ['force-directed layout'], count: null }
+        ],
+        papers: [],
+        added: [],
+        actions: [],
+        isWriting: true
+      }
+    ]
+    await nextTick()
+
+    const answer = wrapper.findAll('.message')[1]
+    expect(answer.text()).toContain(
+      'Searched for “graph drawing survey”, “network layout”: 12 new publications'
+    )
+    expect(answer.text()).toContain('Searching for “force-directed layout”…')
+    expect(answer.text()).not.toContain('Reading')
+
+    Object.assign(sessionStore.aiChatMessages[1], {
+      text: 'I added a survey.',
+      isWriting: false,
+      added: [{ doi: '10.1/f', title: 'Graph Drawing Survey', year: 2019, explanation: 'Survey.' }],
+      undo: {}
+    })
+    sessionStore.aiChatMessages[1].searches[1].count = 1
+    await nextTick()
+
+    expect(answer.find('.marked').text()).toContain('Added 1 publication to the selected')
+    expect(answer.find('.marked').text()).toContain('Graph Drawing Survey')
+    expect(findButton('Undo changes')).toBeDefined()
   })
 
   it('sends the typed message on Enter and empties the input', async () => {

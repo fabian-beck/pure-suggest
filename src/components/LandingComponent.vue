@@ -6,7 +6,7 @@ import { useModalManager } from '@/composables/useModalManager.js'
 import { loadRecentSessions, removeRecentSession } from '@/lib/RecentSessions.js'
 
 const appMeta = inject('appMeta')
-const { openSearchModal } = useModalManager()
+const { openSearchModal, openAiChatModal } = useModalManager()
 const { importSessionWithConfirmation, importBibtexWithConfirmation, loadExample, loadSession } =
   useAppState()
 
@@ -39,6 +39,16 @@ function submitSearch() {
         @click:prepend-inner="submitSearch"
       />
     </form>
+    <v-btn
+      class="landing-ai has-background-ai has-text-white"
+      prepend-icon="mdi-robot-outline"
+      v-tippy="
+        'Describe your topic in the field above or in the chat that opens: an AI model searches by keywords on its own and selects fitting publications as seeds.'
+      "
+      @click="openAiChatModal(searchQuery.trim())"
+    >
+      Search with AI
+    </v-btn>
     <div class="landing-actions">
       <v-btn variant="tonal" prepend-icon="mdi-import" @click="importSessionWithConfirmation">
         Import session
@@ -116,6 +126,10 @@ function submitSearch() {
 .landing-search {
   width: min(100%, 34rem);
   margin-top: 0.5rem;
+}
+
+.landing-ai {
+  margin-top: 0.75rem;
 }
 
 .landing-actions {

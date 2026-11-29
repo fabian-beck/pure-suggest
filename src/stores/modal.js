@@ -15,6 +15,8 @@ export const useModalStore = defineStore('modal', {
       isLlmSettingsModalDialogShown: false,
       isAiReportModalDialogShown: false,
       isAiChatModalDialogShown: false,
+      // Message the AI chat is opened with
+      aiChatRequest: '',
       // Report of the last AI recommendation run
       aiReport: null,
       confirmDialog: {

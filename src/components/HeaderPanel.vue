@@ -26,12 +26,11 @@ const { isEmpty, clearCache } = useAppState()
       </v-app-bar-title>
       <LayoutMenuComponent v-if="!isEmpty && !interfaceStore.isMobile" />
       <v-btn
-        v-if="!isEmpty"
         icon
         density="compact"
         class="mr-1"
         v-tippy="
-          'AI chat - Ask an AI model about your session, or let it set keywords and filters.'
+          'AI chat - Ask an AI model about your session, or let it find publications and set keywords and filters.'
         "
         @click="openAiChatModal()"
       >

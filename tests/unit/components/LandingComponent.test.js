@@ -4,9 +4,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import LandingComponent from '@/components/LandingComponent.vue'
 
 const mockOpenSearchModal = vi.fn()
+const mockOpenAiChatModal = vi.fn()
 vi.mock('@/composables/useModalManager.js', () => ({
   useModalManager: () => ({
-    openSearchModal: mockOpenSearchModal
+    openSearchModal: mockOpenSearchModal,
+    openAiChatModal: mockOpenAiChatModal
   })
 }))
 
@@ -89,9 +91,17 @@ describe('LandingComponent', () => {
     expect(mockOpenSearchModal).toHaveBeenCalledWith('')
   })
 
+  it('hands the described topic to the AI chat, which searches on its own', async () => {
+    const wrapper = createWrapper()
+    await wrapper.find('.search-input').setValue(' tools for citation analysis ')
+    await wrapper.find('.landing-ai').trigger('click')
+    expect(mockOpenAiChatModal).toHaveBeenCalledWith('tools for citation analysis')
+    expect(mockOpenSearchModal).not.toHaveBeenCalled()
+  })
+
   it('triggers import and example actions from buttons', async () => {
     const wrapper = createWrapper()
-    const buttons = wrapper.findAll('.v-btn')
+    const buttons = wrapper.findAll('.landing-actions .v-btn')
     expect(buttons).toHaveLength(3)
     await buttons[0].trigger('click')
     await buttons[1].trigger('click')
