@@ -45,9 +45,11 @@ export async function logInWithOpenRouter(
     const challenge = toBase64Url(
       new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)))
     )
+    // Tells the return of this login from other addresses carrying a code
+    const state = toBase64Url(crypto.getRandomValues(new Uint8Array(16)))
     const code = await new Promise<string>((resolve, reject) => {
       channel.onmessage = ({ data }) => {
-        if (!data.code) return
+        if (!data.code || data.state !== state) return
         channel.postMessage({ isReceived: true })
         resolve(data.code)
       }
@@ -58,7 +60,10 @@ export async function logInWithOpenRouter(
       loginWindow.location.href = `${AUTHORIZATION_URL}?${new URLSearchParams({
         callback_url: callbackUrl,
         code_challenge: challenge,
-        code_challenge_method: 'S256'
+        code_challenge_method: 'S256',
+        state,
+        // Name under which the key appears in the user's account
+        key_label: 'PUREsuggest'
       })}`
     })
     const response = await fetchOrThrow(
@@ -86,14 +91,15 @@ export async function logInWithOpenRouter(
  * @returns Whether a waiting window took the code, so that this window has served its purpose.
  */
 export async function deliverOpenRouterLoginCode(search: string): Promise<boolean> {
-  const code = new URLSearchParams(search).get('code')
+  const parameters = new URLSearchParams(search)
+  const code = parameters.get('code')
   if (!code) return false
   const channel = new BroadcastChannel(CHANNEL_NAME)
   try {
     return await new Promise<boolean>((resolve) => {
       channel.onmessage = ({ data }) => data.isReceived && resolve(true)
       setTimeout(() => resolve(false), HANDOVER_TIMEOUT_MS)
-      channel.postMessage({ code })
+      channel.postMessage({ code, state: parameters.get('state') })
     })
   } finally {
     channel.close()

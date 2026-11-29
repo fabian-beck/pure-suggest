@@ -48,10 +48,12 @@ describe('OpenRouter login', () => {
     expect(`${openedUrl.origin}${openedUrl.pathname}`).toBe('https://openrouter.ai/auth')
     expect(openedUrl.searchParams.get('callback_url')).toBe(CALLBACK_URL)
     expect(openedUrl.searchParams.get('code_challenge_method')).toBe('S256')
+    expect(openedUrl.searchParams.get('key_label')).toBe('PUREsuggest')
+    const state = openedUrl.searchParams.get('state')
 
     // The window OpenRouter returns to hands the code over; other pages are not such returns
     expect(await deliverOpenRouterLoginCode('?session=abc')).toBe(false)
-    expect(await deliverOpenRouterLoginCode('?code=auth-code-1')).toBe(true)
+    expect(await deliverOpenRouterLoginCode(`?code=auth-code-1&state=${state}`)).toBe(true)
 
     expect(await login).toBe('sk-or-v1-user-key')
     const [url, request] = fetchMock.mock.calls[0]
@@ -84,8 +86,8 @@ describe('OpenRouter login', () => {
     })
 
     const login = logInWithOpenRouter(CALLBACK_URL)
-    await loginUrl()
-    deliverOpenRouterLoginCode('?code=wrong')
+    const state = (await loginUrl()).searchParams.get('state')
+    deliverOpenRouterLoginCode(`?code=wrong&state=${state}`)
 
     await expect(login).rejects.toMatchObject({
       code: 'permission',
@@ -106,12 +108,20 @@ describe('OpenRouter login', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('does not take a code for a login when no window waits for it', async () => {
+  it('only takes the code of the login it started', async () => {
+    const controller = new AbortController()
+    const fetchMock = mockFetchRoutes({})
+    const login = logInWithOpenRouter(CALLBACK_URL, controller.signal)
+    await loginUrl()
+
     vi.useFakeTimers()
-    const delivery = deliverOpenRouterLoginCode('?code=stray')
+    const delivery = deliverOpenRouterLoginCode('?code=stray&state=foreign')
     await vi.runAllTimersAsync()
     vi.useRealTimers()
 
     expect(await delivery).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+    controller.abort()
+    await expect(login).rejects.toMatchObject({ code: 'aborted' })
   })
 })
