@@ -39,6 +39,8 @@ const DEFAULT_SETTINGS = {
   // Remote targets the user explicitly allowed to receive session data
   remoteConsents: [],
   rememberApiKeys: false,
+  // Whether the OpenRouter key was issued by logging in (instead of being entered)
+  hasOpenRouterLogin: false,
   // null: leave sampling to the backend's default
   temperature: null,
   // null: choose automatically per mode and model
@@ -81,6 +83,8 @@ export const useLlmStore = defineStore('llm', () => {
     ...readStorage(SETTINGS_STORAGE_KEY)
   })
   if (Object.keys(storedApiKeys).length) settings.rememberApiKeys = true
+  // A key that was not remembered ends the login with the page
+  if (!storedApiKeys.openrouter) settings.hasOpenRouterLogin = false
   // API keys by cloud service id, plus `native` for protected local servers
   const apiKeys = reactive(storedApiKeys)
 
@@ -183,7 +187,11 @@ export const useLlmStore = defineStore('llm', () => {
     if (!settings.mode) return 'Choose where the AI model should run.'
     if (settings.mode === 'cloud') {
       if (!cloudBaseUrl.value) return 'Enter the address of the service.'
-      if (!apiKeys[settings.cloudServiceId]) return `Enter your ${cloudService.value.name} API key.`
+      if (!apiKeys[settings.cloudServiceId]) {
+        return settings.cloudServiceId === 'openrouter'
+          ? 'Log in with OpenRouter or enter an API key.'
+          : `Enter your ${cloudService.value.name} API key.`
+      }
     }
     if (!modelId.value) return 'Choose a model.'
     if (location.value === 'remote' && !hasRemoteConsent.value) {

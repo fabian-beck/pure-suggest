@@ -110,6 +110,25 @@ describe('LLM store', () => {
       expect(localStorage.getItem('llmApiKeys')).toBeNull()
     })
 
+    it('ends an OpenRouter login with the page unless its key is remembered', async () => {
+      store.apiKeys.openrouter = 'sk-or-v1-issued'
+      store.settings.hasOpenRouterLogin = true
+      await nextTick()
+
+      createStore()
+      expect(store.apiKeys.openrouter).toBeUndefined()
+      expect(store.settings.hasOpenRouterLogin).toBe(false)
+
+      store.apiKeys.openrouter = 'sk-or-v1-issued'
+      store.settings.hasOpenRouterLogin = true
+      store.settings.rememberApiKeys = true
+      await nextTick()
+
+      createStore()
+      expect(store.apiKeys.openrouter).toBe('sk-or-v1-issued')
+      expect(store.settings.hasOpenRouterLogin).toBe(true)
+    })
+
     it('takes over the key stored by the previous OpenAI-only version', () => {
       localStorage.setItem('pureSuggest.openaiApiKey', 'sk-legacy')
 

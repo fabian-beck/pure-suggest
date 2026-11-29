@@ -23,7 +23,8 @@ const MODES = [
     value: 'cloud',
     title: 'Cloud',
     icon: 'mdi-cloud-outline',
-    description: 'Use more capable models with your own API key; data leaves this device.'
+    description:
+      'Use more capable models with an OpenRouter login or your own API key; data leaves this device.'
   }
 ]
 

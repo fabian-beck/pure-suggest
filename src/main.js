@@ -8,6 +8,7 @@ import * as directives from 'vuetify/directives'
 
 import App from './App.vue'
 import { labelIconControlByTooltip } from './lib/TooltipLabels.js'
+import { deliverOpenRouterLoginCode } from './llm/openRouterLogin.ts'
 import packageInfo from './../package.json'
 
 // Icons
@@ -53,4 +54,11 @@ app.use(VueTippy, {
   }
 })
 
-app.mount('#app')
+// A window OpenRouter returned to from a login only hands the result to the window waiting for it
+deliverOpenRouterLoginCode(window.location.search).then((isLoginReturn) => {
+  if (!isLoginReturn) return app.mount('#app')
+  window.history.replaceState(null, '', window.location.pathname)
+  document.querySelector('#app').textContent =
+    'Logged in with OpenRouter. You can close this window and return to PUREsuggest.'
+  window.close()
+})

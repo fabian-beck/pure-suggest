@@ -45,7 +45,7 @@ PUREsuggest is a Vue 3 scientific literature search tool that suggests publicati
 
 Provider-independent inference for AI features (experimental). The application only uses the `LlmProvider` contract in `types.ts`; all backends stream normalized `ChatEvent`s and raise `LlmError`s.
 
-- **Backends**: `browser.ts` + `browserWorker.ts` (in-browser, Transformers.js in a web worker, WebGPU with WebAssembly fallback), `native.ts` (Ollama via its native API, LM Studio and llama.cpp via `openaiCompatible.ts`, server discovery), `cloud.ts` (own API key: OpenAI-compatible services and Anthropic via its SDK)
+- **Backends**: `browser.ts` + `browserWorker.ts` (in-browser, Transformers.js in a web worker, WebGPU with WebAssembly fallback), `native.ts` (Ollama via its native API, LM Studio and llama.cpp via `openaiCompatible.ts`, server discovery), `cloud.ts` (own API key: OpenAI-compatible services and Anthropic via its SDK), `openRouterLogin.ts` (login with OpenRouter as alternative to entering a key: OAuth with PKCE in a second window, which hands the code back through a `BroadcastChannel`; `main.js` handles the return)
 - **Shared**: `transport.ts` (fetch/streaming, error normalization), `chat.ts` (`completeChat`, JSON answer parsing), `catalog.ts` (preferred developers, browser models, cloud services), `selection.ts` (device detection, recommended setup)
 - **Store**: `stores/llm.js` holds the chosen mode/model, API keys (only persisted on request), consent for remote processing, and measured speeds; `generate()` is the entry point for features
 - **UI**: `LlmSettingsModalDialog.vue` with `components/llm/*`, `AiRecommendationModalDialog.vue`, `AiChatModalDialog.vue`
