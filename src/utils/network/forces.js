@@ -37,6 +37,10 @@ const AUTHOR_TIMELINE_STRENGTH = 2
 // Upper limit of centering strengths: at the start of a simulation (alpha 0.7), strengths
 // above about 5 make the positions oscillate with growing amplitude
 const MAX_STRENGTH = 1
+// Exponent of the superellipse that the centering approximates in clusters mode: 2 would
+// lay out the nodes in an ellipse, larger exponents use more of the corners of the view
+// (see forceRectangularCenter)
+const CENTER_EXPONENT = 4
 // Distance of node centers from the left and right border of the view, and from the top
 // and bottom border, that the nodes are meant to keep, which keeps the rows of year labels
 // (6 + 20) and the controls free
@@ -52,7 +56,7 @@ const AUTHOR_COMMUNITY_FACTORS = { within: 2, across: 0.25 }
 // Space kept around publication and author nodes in clusters mode, where links pulling
 // strongly within communities would otherwise make nodes overlap
 const COLLISION_PADDING = 2
-// Share of the ellipse that the nodes are meant to fill (see getLayoutStrengths) that their
+// Share of the area that the nodes are meant to fill (see getLayoutStrengths) that their
 // collision circles may cover
 const MAX_COLLISION_COVERAGE = 0.5
 // Pull of the nodes back to their place in the previous layout of a mode when switching
@@ -392,12 +396,12 @@ export function initializeForces(simulation, isNetworkClusters, selectedPublicat
   let community = null
   let collisionNodes = null
   let collisionScale = null
-  const layoutStrength = (nodes, index) => {
+  const layoutStrength = (nodes) => {
     if (nodes !== strengthNodes) {
       strengthNodes = nodes
       strengths = getLayoutStrengths(nodes, isNetworkClusters, chargeStrength, view)
     }
-    return strengths[index]
+    return strengths
   }
 
   // Configure link force
@@ -421,28 +425,29 @@ export function initializeForces(simulation, isNetworkClusters, selectedPublicat
     'charge',
     d3
       .forceManyBody()
-      .strength((d, i, nodes) => layoutStrength(nodes, 2))
+      .strength((d, i, nodes) => layoutStrength(nodes)[2])
       .theta(0.7) // Optimized Barnes-Hut parameter for better performance
   )
 
+  simulation.force('center', isNetworkClusters ? forceRectangularCenter(layoutStrength, view) : null)
   // In timeline mode, only authors are not pinned to their year: the repulsion of the other
   // nodes pushes them outwards about as strongly as the centering pulls them in, so they
   // need both the centering and a pull to their year, which balance at their year
   simulation.force(
     'x',
     isNetworkClusters
-      ? d3.forceX(0).strength((d, i, nodes) => layoutStrength(nodes, 0))
+      ? null
       : d3
           .forceX(
             (d, i, nodes) =>
               (AUTHOR_TIMELINE_STRENGTH * d.timelineX) /
-              (layoutStrength(nodes, 0) + AUTHOR_TIMELINE_STRENGTH)
+              (layoutStrength(nodes)[0] + AUTHOR_TIMELINE_STRENGTH)
           )
-          .strength((d, i, nodes) => layoutStrength(nodes, 0) + AUTHOR_TIMELINE_STRENGTH)
+          .strength((d, i, nodes) => layoutStrength(nodes)[0] + AUTHOR_TIMELINE_STRENGTH)
   )
   simulation.force(
     'y',
-    d3.forceY(0).strength((d, i, nodes) => layoutStrength(nodes, 1))
+    isNetworkClusters ? null : d3.forceY(0).strength((d, i, nodes) => layoutStrength(nodes)[1])
   )
   simulation.force(
     'collide',
@@ -456,6 +461,36 @@ export function initializeForces(simulation, isNetworkClusters, selectedPublicat
         })
       : null
   )
+}
+
+/**
+ * Force pulling the nodes to the center in clusters mode with the given strengths [x, y] of
+ * getLayoutStrengths, reduced towards the diagonals of the view ({ width, height }): the
+ * pull of a node at (u, v), relative to the semi-axes of the view, is scaled by
+ * (|u|^p + |v|^p)^(2/p) / (u² + v²), which is 1 on the axes and makes the nodes fill a
+ * rounded rectangle instead of an ellipse
+ */
+function forceRectangularCenter(getStrengths, view) {
+  let nodes = []
+  const a = FILL * (view.width / 2 - VIEW_MARGIN_X)
+  const b = FILL * (view.height / 2 - VIEW_MARGIN_Y)
+  const force = (alpha) => {
+    const [xStrength, yStrength] = getStrengths(nodes)
+    nodes.forEach((node) => {
+      const u = Math.abs(node.x / a)
+      const v = Math.abs(node.y / b)
+      const squaredDistance = u * u + v * v
+      const factor = squaredDistance
+        ? (u ** CENTER_EXPONENT + v ** CENTER_EXPONENT) ** (2 / CENTER_EXPONENT) / squaredDistance
+        : 1
+      node.vx -= node.x * xStrength * factor * alpha
+      node.vy -= node.y * yStrength * factor * alpha
+    })
+  }
+  force.initialize = (simulationNodes) => {
+    nodes = simulationNodes
+  }
+  return force
 }
 
 /**

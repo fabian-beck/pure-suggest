@@ -387,6 +387,17 @@ describe('layout in views of different aspect ratios', () => {
     }
   )
 
+  it.each(views)(
+    'uses the corners of a $name view ($width×$height) in clusters mode, not only an ellipse',
+    ({ width, height }) => {
+      const nodes = plot(createGraph(250), null, true, { width, height })
+      const inCorners = nodes.filter(
+        (node) => Math.abs(node.x) > 0.3 * width && Math.abs(node.y) > 0.3 * height - BORDER_MARGIN
+      )
+      expect(inCorners.length).toBeGreaterThan(0.04 * nodes.length)
+    }
+  )
+
   it.each(cases.flatMap((view) => [1, 2, 3].map((seed) => ({ ...view, seed }))))(
     'uses much of a $name view ($width×$height) for a session graph ($seed) in $mode mode, keeping the borders free',
     ({ width, height, isNetworkClusters, seed }) => {
