@@ -429,7 +429,10 @@ export function initializeForces(simulation, isNetworkClusters, selectedPublicat
       .theta(0.7) // Optimized Barnes-Hut parameter for better performance
   )
 
-  simulation.force('center', isNetworkClusters ? forceRectangularCenter(layoutStrength, view) : null)
+  simulation.force(
+    'center',
+    isNetworkClusters ? forceRectangularCenter(layoutStrength, view) : null
+  )
   // In timeline mode, only authors are not pinned to their year: the repulsion of the other
   // nodes pushes them outwards about as strongly as the centering pulls them in, so they
   // need both the centering and a pull to their year, which balance at their year
