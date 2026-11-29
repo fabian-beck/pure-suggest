@@ -5,9 +5,10 @@ import Publication from './Publication.js'
 // DOI prefix ("10." + registrant code + "/"); see https://www.doi.org/doi_handbook/2_Numbering.html
 const DOI_PREFIX = /10\.\d{4,9}(?:\.\d+)*\//
 // DOI suffix up to a character that cannot be part of a DOI in the given context (quotes and
-// braces from BibTeX/HTML, query strings or fragments from URLs); old-style DOIs may contain
-// "<...>" groups, which are distinguished from closing HTML tags by not starting with "/"
-const DOI_SUFFIX = /^(?:[^\s"'{}<>?#]|<[^\s"'{}<>/]+>)+/
+// braces from BibTeX/HTML, query strings or fragments from URLs, CSV separators); old-style DOIs
+// may contain ";" followed by a digit and "<...>" groups, which are distinguished from closing
+// HTML tags by not starting with "/"
+const DOI_SUFFIX = /^(?:[^\s"'{}<>?#,;]|;(?=\d)|<[^\s"'{}<>/]+>)+/
 // A whitespace-separated token that may continue a DOI broken by a line break or space
 const DOI_CONTINUATION = /^[A-Za-z0-9.-][A-Za-z0-9._\-():]*/
 const LIST_NUMBER = /^\d{1,3}[.)]$/
@@ -50,8 +51,8 @@ export function extractDois(text) {
     while (prefix) {
       const rest = token.slice(prefix.index + prefix[0].length)
       let suffix = DOI_SUFFIX.exec(rest)?.[0] ?? ''
-      // DOIs separated by "," or ";" without whitespace
-      const nextPrefix = /[,;]10\.\d{4,9}(?:\.\d+)*\//.exec(suffix)
+      // DOIs separated by ";" without whitespace
+      const nextPrefix = /;10\.\d{4,9}(?:\.\d+)*\//.exec(suffix)
       if (nextPrefix) {
         suffix = suffix.slice(0, nextPrefix.index)
       }

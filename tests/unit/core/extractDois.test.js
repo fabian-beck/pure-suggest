@@ -88,6 +88,12 @@ describe('extractDois', () => {
     ])
   })
 
+  it('separates DOIs from CSV columns', () => {
+    expect(
+      extractDois('doi,decision\n10.3390/app16115218,include\n10.1109/access.2022.3199437;exclude')
+    ).toEqual(['10.3390/app16115218', '10.1109/access.2022.3199437'])
+  })
+
   it('separates DOIs listed one per line', () => {
     expect(
       extractDois(
